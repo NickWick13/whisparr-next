@@ -5,6 +5,7 @@ using FluentAssertions;
 using Moq;
 using NUnit.Framework;
 using NzbDrone.Core.Download;
+using NzbDrone.Core.Exceptions;
 using NzbDrone.Core.Messaging.Commands;
 using NzbDrone.Core.Messaging.Events;
 using NzbDrone.Core.ProgressMessaging;
@@ -83,6 +84,57 @@ namespace NzbDrone.Core.Test.Messaging.Commands
 
             Mocker.GetMock<ICommandRepository>()
                   .Verify(v => v.Get(It.IsAny<int>()), Times.Never());
+        }
+
+        [Test]
+        public void cancel_queued_command_should_remove_without_signalling()
+        {
+            var model = Subject.Push<RefreshMonitoredDownloadsCommand>(new RefreshMonitoredDownloadsCommand());
+
+            Subject.Cancel(model.Id);
+
+            Subject.All().Should().BeEmpty();
+            Mocker.GetMock<ICommandCancellationService>().Verify(s => s.Cancel(It.IsAny<int>()), Times.Never);
+        }
+
+        [Test]
+        public void cancel_started_command_should_signal_cancellation()
+        {
+            Mocker.GetMock<ICommandCancellationService>().Setup(s => s.Cancel(7)).Returns(true);
+
+            var model = Subject.Push<RefreshMonitoredDownloadsCommand>(new RefreshMonitoredDownloadsCommand());
+            model.Id = 7;
+            model.Status = CommandStatus.Started;
+            model.StartedAt = DateTime.UtcNow;
+
+            Subject.Cancel(7);
+
+            Mocker.GetMock<ICommandCancellationService>().Verify(s => s.Cancel(7), Times.Once);
+        }
+
+        [Test]
+        public void cancel_unknown_command_should_throw()
+        {
+            Assert.Throws<NzbDroneClientException>(() => Subject.Cancel(99));
+        }
+
+        [Test]
+        public void cancel_running_should_mark_command_cancelled()
+        {
+            var model = new CommandModel
+            {
+                Id = 7,
+                Name = "RefreshMonitoredDownloads",
+                Status = CommandStatus.Started,
+                StartedAt = DateTime.UtcNow.AddMinutes(-5),
+                Body = new RefreshMonitoredDownloadsCommand()
+            };
+
+            Subject.CancelRunning(model, "Cancelled");
+
+            model.Status.Should().Be(CommandStatus.Cancelled);
+            model.EndedAt.Should().NotBeNull();
+            Mocker.GetMock<ICommandRepository>().Verify(r => r.End(model), Times.Once);
         }
     }
 }

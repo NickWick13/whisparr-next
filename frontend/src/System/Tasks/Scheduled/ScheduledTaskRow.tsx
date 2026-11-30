@@ -1,16 +1,24 @@
 import moment from 'moment';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useCommand, useExecuteCommand } from 'Commands/useCommands';
+import {
+  useCancelCommand,
+  useCommand,
+  useExecuteCommand,
+} from 'Commands/useCommands';
+import IconButton from 'Components/Link/IconButton';
 import SpinnerIconButton from 'Components/Link/SpinnerIconButton';
+import ConfirmModal from 'Components/Modal/ConfirmModal';
 import TableRowCell from 'Components/Table/Cells/TableRowCell';
 import TableRow from 'Components/Table/TableRow';
-import { icons } from 'Helpers/Props';
+import useModalOpenState from 'Helpers/Hooks/useModalOpenState';
+import { icons, kinds } from 'Helpers/Props';
 import { useUiSettingsValues } from 'Settings/UI/useUiSettings';
 import { isCommandExecuting } from 'Utilities/Command';
 import formatDate from 'Utilities/Date/formatDate';
 import formatDateTime from 'Utilities/Date/formatDateTime';
 import formatTimeSpan from 'Utilities/Date/formatTimeSpan';
 import translate from 'Utilities/String/translate';
+import ScheduledTaskEditModal from './ScheduledTaskEditModal';
 import styles from './ScheduledTaskRow.module.css';
 
 interface ScheduledTaskRowProps {
@@ -18,6 +26,11 @@ interface ScheduledTaskRowProps {
   taskName: string;
   name: string;
   interval: number;
+  defaultInterval: number;
+  isConfigDrivenInterval: boolean;
+  timeZone: string;
+  windowStart: string | null;
+  windowEnd: string | null;
   lastExecution: string;
   lastStartTime: string;
   lastDuration: string;
@@ -26,9 +39,15 @@ interface ScheduledTaskRowProps {
 
 function ScheduledTaskRow(props: Readonly<ScheduledTaskRowProps>) {
   const {
+    id,
     taskName,
     name,
     interval,
+    defaultInterval,
+    isConfigDrivenInterval,
+    timeZone: taskTimeZone,
+    windowStart,
+    windowEnd,
     lastExecution,
     lastStartTime,
     lastDuration,
@@ -36,6 +55,12 @@ function ScheduledTaskRow(props: Readonly<ScheduledTaskRowProps>) {
   } = props;
 
   const executeCommand = useExecuteCommand();
+
+  const [isEditModalOpen, openEditModal, closeEditModal] =
+    useModalOpenState(false);
+
+  const [isStopConfirmModalOpen, openStopConfirmModal, closeStopConfirmModal] =
+    useModalOpenState(false);
 
   const {
     showRelativeDates,
@@ -45,6 +70,7 @@ function ScheduledTaskRow(props: Readonly<ScheduledTaskRowProps>) {
     timeZone,
   } = useUiSettingsValues();
   const command = useCommand(taskName);
+  const { cancelCommand } = useCancelCommand(command?.id ?? 0);
 
   const [time, setTime] = useState(Date.now());
 
@@ -93,6 +119,11 @@ function ScheduledTaskRow(props: Readonly<ScheduledTaskRowProps>) {
     });
   }, [taskName, executeCommand]);
 
+  const handleStopPress = useCallback(() => {
+    cancelCommand();
+    closeStopConfirmModal();
+  }, [cancelCommand, closeStopConfirmModal]);
+
   useEffect(() => {
     const interval = setInterval(() => setTime(Date.now()), 1000);
 
@@ -102,12 +133,18 @@ function ScheduledTaskRow(props: Readonly<ScheduledTaskRowProps>) {
   }, [setTime]);
 
   const runLabel = translate('RunTaskWithName', { name });
+  const stopLabel = translate('StopTaskWithName', { name });
+  const editLabel = translate('EditTaskWithName', { name });
 
   return (
     <TableRow>
       <TableRowCell>{name}</TableRowCell>
       <TableRowCell className={styles.interval}>
         {isDisabled ? 'disabled' : duration}
+      </TableRowCell>
+
+      <TableRowCell className={styles.lastExecution}>
+        {windowStart && windowEnd ? `${windowStart} - ${windowEnd}` : '-'}
       </TableRowCell>
 
       <TableRowCell
@@ -160,7 +197,47 @@ function ScheduledTaskRow(props: Readonly<ScheduledTaskRowProps>) {
           isSpinning={isExecuting}
           onPress={handleExecutePress}
         />
+
+        <IconButton
+          name={icons.EDIT}
+          title={editLabel}
+          aria-label={editLabel}
+          onPress={openEditModal}
+        />
+
+        {isExecuting && command ? (
+          <IconButton
+            name={icons.REMOVE}
+            title={stopLabel}
+            aria-label={stopLabel}
+            onPress={openStopConfirmModal}
+          />
+        ) : null}
       </TableRowCell>
+
+      <ConfirmModal
+        isOpen={isStopConfirmModalOpen}
+        kind={kinds.DANGER}
+        title={stopLabel}
+        message={translate('CancelRunningTask')}
+        confirmLabel={translate('YesCancel')}
+        cancelLabel={translate('NoLeaveIt')}
+        onConfirm={handleStopPress}
+        onCancel={closeStopConfirmModal}
+      />
+
+      <ScheduledTaskEditModal
+        id={id}
+        name={name}
+        interval={interval}
+        defaultInterval={defaultInterval}
+        isConfigDrivenInterval={isConfigDrivenInterval}
+        timeZone={taskTimeZone}
+        windowStart={windowStart}
+        windowEnd={windowEnd}
+        isOpen={isEditModalOpen}
+        onModalClose={closeEditModal}
+      />
     </TableRow>
   );
 }

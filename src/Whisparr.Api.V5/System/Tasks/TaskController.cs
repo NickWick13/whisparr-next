@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.AspNetCore.Mvc;
@@ -8,6 +9,7 @@ using NzbDrone.Core.Messaging.Events;
 using NzbDrone.SignalR;
 using Whisparr.Http;
 using Whisparr.Http.REST;
+using Whisparr.Http.REST.Attributes;
 
 namespace Whisparr.Api.V5.System.Tasks
 {
@@ -44,20 +46,55 @@ namespace Whisparr.Api.V5.System.Tasks
             return ConvertToResource(task);
         }
 
-        private static TaskResource ConvertToResource(ScheduledTask scheduledTask)
+        private TaskResource ConvertToResource(ScheduledTask scheduledTask)
         {
             var taskName = scheduledTask.TypeName.Split('.').Last().Replace("Command", "");
+
+            var nextExecution = _taskManager.GetEffectiveInterval(scheduledTask) <= 0
+                ? DateTime.MaxValue
+                : _taskManager.GetNextExecution(scheduledTask);
 
             return new TaskResource
             {
                 Id = scheduledTask.Id,
                 Name = taskName.SplitCamelCase(),
                 TaskName = taskName,
-                Interval = scheduledTask.Interval,
+                Interval = _taskManager.GetEffectiveInterval(scheduledTask),
+                DefaultInterval = _taskManager.GetDefaultInterval(scheduledTask.TypeName),
+                IsConfigDrivenInterval = _taskManager.IsConfigDrivenInterval(scheduledTask.TypeName),
+                TimeZone = TimeZoneInfo.Local.Id,
+                WindowStart = scheduledTask.WindowStart,
+                WindowEnd = scheduledTask.WindowEnd,
                 LastExecution = scheduledTask.LastExecution,
                 LastStartTime = scheduledTask.LastStartTime,
-                NextExecution = scheduledTask.LastExecution.AddMinutes(scheduledTask.Interval)
+                NextExecution = nextExecution
             };
+        }
+
+        [RestPutById]
+        [Consumes("application/json")]
+        public ActionResult<TaskResource> UpdateSchedule([FromBody] TaskResource resource)
+        {
+            try
+            {
+                var updated = _taskManager.UpdateSchedule(resource.Id, resource.Interval, resource.WindowStart, resource.WindowEnd);
+
+                BroadcastResourceChange(ModelAction.Updated, updated.Id);
+
+                return Accepted(updated.Id);
+            }
+            catch (KeyNotFoundException)
+            {
+                return NotFound();
+            }
+            catch (ArgumentException ex)
+            {
+                throw new BadRequestException(ex.Message);
+            }
+            catch (InvalidOperationException ex)
+            {
+                throw new BadRequestException(ex.Message);
+            }
         }
 
         [NonAction]
