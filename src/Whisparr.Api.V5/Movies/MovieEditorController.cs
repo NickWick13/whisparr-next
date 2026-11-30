@@ -53,11 +53,21 @@ namespace Whisparr.Api.V5.Movies
             var moviesToUpdate = _movieService.GetMovies(resource.MovieIds);
             var moviesToMove = new List<BulkMoveMovie>();
 
+            // Cover convergence below needs the pre-edit state, which the update overwrites in place.
+            var keptArtworkBefore = moviesToUpdate.ToDictionary(m => m.Id, m => m.KeepsArtwork);
+
             foreach (var movie in moviesToUpdate)
             {
                 if (resource.Monitored.HasValue)
                 {
                     movie.Monitored = resource.Monitored.Value;
+                }
+
+                movie.ApplyVisibility(resource.Visibility ?? movie.Visibility);
+
+                if (resource.DownloadCovers.HasValue)
+                {
+                    movie.DownloadCovers = resource.DownloadCovers.Value;
                 }
 
                 if (resource.QualityProfileId.HasValue)
@@ -114,6 +124,8 @@ namespace Whisparr.Api.V5.Movies
             var availabilityDelay = _configService.AvailabilityDelay;
 
             var updatedMovies = _movieService.UpdateMovie(moviesToUpdate, !resource.MoveFiles);
+
+            _coverMapper.ConvergeMovieCovers(keptArtworkBefore, updatedMovies);
 
             var moviesResources = new List<MovieResource>(updatedMovies.Count);
 

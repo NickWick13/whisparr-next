@@ -24,6 +24,8 @@ using NzbDrone.Core.Movies;
 using NzbDrone.Core.Movies.Events;
 using NzbDrone.Core.Movies.Performers;
 using NzbDrone.Core.Movies.Performers.Events;
+using NzbDrone.Core.Movies.Studios;
+using NzbDrone.Core.Movies.Studios.Events;
 using NzbDrone.Core.Test.Framework;
 using NzbDrone.Test.Common;
 
@@ -1430,6 +1432,153 @@ namespace NzbDrone.Core.Test.MediaCoverTests
         }
 
         [Test]
+        public void should_not_download_movie_covers_when_disabled()
+        {
+            var movie = GivenMovie(7);
+            movie.DownloadCovers = false;
+
+            Subject.HandleAsync(new MovieUpdatedEvent(movie));
+
+            Mocker.GetMock<IHttpClient>()
+                  .Verify(v => v.DownloadFile(It.IsAny<string>(), It.IsAny<string>()), Times.Never());
+        }
+
+        [Test]
+        public void should_not_download_scene_covers_when_disabled()
+        {
+            var movie = GivenMovie(7);
+            movie.MovieMetadata.Value.ItemType = ItemType.Scene;
+            movie.DownloadCovers = false;
+
+            Subject.HandleAsync(new MovieUpdatedEvent(movie));
+
+            Mocker.GetMock<IHttpClient>()
+                  .Verify(v => v.DownloadFile(It.IsAny<string>(), It.IsAny<string>()), Times.Never());
+        }
+
+        [Test]
+        public void should_not_download_jav_covers_when_disabled()
+        {
+            var movie = GivenMovie(7);
+            movie.MovieMetadata.Value.ItemType = ItemType.Jav;
+            movie.DownloadCovers = false;
+
+            Subject.HandleAsync(new MovieUpdatedEvent(movie));
+
+            Mocker.GetMock<IHttpClient>()
+                  .Verify(v => v.DownloadFile(It.IsAny<string>(), It.IsAny<string>()), Times.Never());
+        }
+
+        [Test]
+        public void should_not_download_studio_covers_when_disabled()
+        {
+            var studio = Builder<Studio>.CreateNew()
+                .With(s => s.Id = 9)
+                .With(s => s.DownloadCovers = false)
+                .With(s => s.Images = new List<MediaCover.MediaCover> { new (MediaCoverTypes.Poster, RemoteUrl) })
+                .Build();
+
+            Subject.HandleAsync(new StudioUpdatedEvent(studio));
+
+            Mocker.GetMock<IHttpClient>()
+                  .Verify(v => v.Execute(It.IsAny<HttpRequest>()), Times.Never());
+        }
+
+        [Test]
+        public void should_delete_movie_covers_when_disabled_via_edit()
+        {
+            var oldMovie = GivenMovie(7);
+            var movie = GivenMovie(7);
+            movie.DownloadCovers = false;
+
+            Mocker.GetMock<IDiskProvider>()
+                  .Setup(v => v.FileExists(It.IsAny<string>()))
+                  .Returns(true);
+
+            Subject.Handle(new MovieEditedEvent(movie, oldMovie));
+
+            Mocker.GetMock<IDiskProvider>()
+                  .Verify(v => v.DeleteFile(It.IsAny<string>()), Times.AtLeastOnce());
+            Mocker.GetMock<IHttpClient>()
+                  .Verify(v => v.DownloadFile(It.IsAny<string>(), It.IsAny<string>()), Times.Never());
+        }
+
+        [Test]
+        public void should_ignore_an_edit_that_does_not_change_cover_settings()
+        {
+            var movie = GivenMovie(7);
+            movie.DownloadCovers = false;
+
+            Mocker.GetMock<IDiskProvider>()
+                  .Setup(v => v.FileExists(It.IsAny<string>()))
+                  .Returns(true);
+
+            Subject.Handle(new MovieEditedEvent(movie, movie));
+
+            Mocker.GetMock<IDiskProvider>()
+                  .Verify(v => v.DeleteFile(It.IsAny<string>()), Times.Never());
+            Mocker.GetMock<IHttpClient>()
+                  .Verify(v => v.DownloadFile(It.IsAny<string>(), It.IsAny<string>()), Times.Never());
+        }
+
+        [Test]
+        public void converging_purges_only_movies_that_lost_artwork()
+        {
+            var hidden = GivenMovie(7);
+            hidden.Visibility = MovieVisibility.Hidden;
+            var unchanged = GivenMovie(8);
+            unchanged.DownloadCovers = false;
+
+            Mocker.GetMock<IDiskProvider>()
+                  .Setup(v => v.FileExists(It.IsAny<string>()))
+                  .Returns(true);
+
+            Subject.ConvergeMovieCovers(new Dictionary<int, bool> { { 7, true }, { 8, false } }, new[] { hidden, unchanged });
+
+            Mocker.GetMock<IDiskProvider>()
+                  .Verify(v => v.DeleteFile(Subject.GetMovieCoverPath(7, MediaCoverTypes.Poster)), Times.Once());
+            Mocker.GetMock<IDiskProvider>()
+                  .Verify(v => v.DeleteFile(Subject.GetMovieCoverPath(8, MediaCoverTypes.Poster)), Times.Never());
+        }
+
+        [Test]
+        public void should_not_purge_covers_on_refresh_of_a_movie_without_artwork()
+        {
+            var movie = GivenMovie(7);
+            movie.DownloadCovers = false;
+
+            Mocker.GetMock<IDiskProvider>()
+                  .Setup(v => v.FileExists(It.IsAny<string>()))
+                  .Returns(true);
+
+            Subject.HandleAsync(new MovieUpdatedEvent(movie));
+
+            Mocker.GetMock<IDiskProvider>()
+                  .Verify(v => v.DeleteFile(It.IsAny<string>()), Times.Never());
+            Mocker.GetMock<IHttpClient>()
+                  .Verify(v => v.DownloadFile(It.IsAny<string>(), It.IsAny<string>()), Times.Never());
+        }
+
+        [Test]
+        public void should_queue_a_movie_cover_check_when_re_enabled_via_edit()
+        {
+            var completed = GivenCompletionSignal(3);
+            var path = Subject.GetMovieCoverPath(3, MediaCoverTypes.Poster);
+            GivenNewMovie(3);
+
+            var oldMovie = GivenMovie(3);
+            oldMovie.DownloadCovers = false;
+            var movie = GivenMovie(3);
+
+            Subject.Handle(new ApplicationStartedEvent());
+            Subject.Handle(new MovieEditedEvent(movie, oldMovie));
+
+            completed.Wait(5000).Should().BeTrue();
+
+            Mocker.GetMock<IHttpClient>().Verify(v => v.DownloadFile(RemoteUrl, path), Times.Once());
+        }
+
+        [Test]
         public void should_download_the_original_tpdb_image_when_the_resized_copy_is_missing()
         {
             const string resizedUrl = "https://cdn.theporndb.net/scene/1/background/c/bg-x-large.webp";
@@ -1538,6 +1687,63 @@ namespace NzbDrone.Core.Test.MediaCoverTests
 
             Mocker.GetMock<IDiskProvider>()
                   .Verify(v => v.DeleteFolder(It.IsAny<string>(), It.IsAny<bool>()), Times.Never());
+        }
+
+        [Test]
+        public void should_not_touch_the_disk_on_refresh_of_a_visible_performer_with_covers_off()
+        {
+            var performer = GivenPerformer(8, PerformerVisibility.Visible);
+            performer.DownloadCovers = false;
+
+            Subject.HandleAsync(new PerformerUpdatedEvent(performer));
+
+            Mocker.GetMock<IDiskProvider>()
+                  .Verify(v => v.FolderExists(It.IsAny<string>()), Times.Never());
+            Mocker.GetMock<IHttpClient>()
+                  .Verify(v => v.DownloadFile(It.IsAny<string>(), It.IsAny<string>()), Times.Never());
+        }
+
+        [Test]
+        public void converging_purges_only_performers_that_lost_artwork()
+        {
+            var lost = GivenPerformer(8, PerformerVisibility.Visible);
+            lost.DownloadCovers = false;
+            var unchanged = GivenPerformer(9, PerformerVisibility.Visible);
+            unchanged.DownloadCovers = false;
+            var kept = GivenPerformer(10, PerformerVisibility.Visible);
+            kept.DownloadCovers = true;
+
+            Mocker.GetMock<IDiskProvider>()
+                  .Setup(v => v.FolderExists(It.IsAny<string>()))
+                  .Returns(true);
+
+            Subject.ConvergePerformerCovers(new Dictionary<int, bool> { { 8, true }, { 9, false }, { 10, true } }, new[] { lost, unchanged, kept });
+
+            Mocker.GetMock<IDiskProvider>()
+                  .Verify(v => v.DeleteFolder(Path.GetDirectoryName(Subject.GetPerformerCoverPath(8, MediaCoverTypes.Headshot)), true), Times.Once());
+            Mocker.GetMock<IDiskProvider>()
+                  .Verify(v => v.DeleteFolder(It.IsAny<string>(), It.IsAny<bool>()), Times.Once());
+        }
+
+        [Test]
+        public void converging_purges_only_studios_that_lost_artwork()
+        {
+            var hidden = GivenStudio(8);
+            hidden.Visibility = StudioVisibility.Hidden;
+            var unchanged = GivenStudio(9);
+            unchanged.DownloadCovers = false;
+            var kept = GivenStudio(10);
+
+            Mocker.GetMock<IDiskProvider>()
+                  .Setup(v => v.FolderExists(It.IsAny<string>()))
+                  .Returns(true);
+
+            Subject.ConvergeStudioCovers(new Dictionary<int, bool> { { 8, true }, { 9, false }, { 10, true } }, new[] { hidden, unchanged, kept });
+
+            Mocker.GetMock<IDiskProvider>()
+                  .Verify(v => v.DeleteFolder(Path.GetDirectoryName(Subject.GetStudioCoverPath(8, MediaCoverTypes.Poster)), true), Times.Once());
+            Mocker.GetMock<IDiskProvider>()
+                  .Verify(v => v.DeleteFolder(It.IsAny<string>(), It.IsAny<bool>()), Times.Once());
         }
 
         [Test]
@@ -2324,6 +2530,16 @@ namespace NzbDrone.Core.Test.MediaCoverTests
                 .With(p => p.Id = id)
                 .With(p => p.Visibility = visibility)
                 .With(p => p.Images = new List<MediaCover.MediaCover> { new(MediaCoverTypes.Headshot, RemoteUrl) })
+                .Build();
+        }
+
+        private static Studio GivenStudio(int id)
+        {
+            return Builder<Studio>.CreateNew()
+                .With(s => s.Id = id)
+                .With(s => s.DownloadCovers = true)
+                .With(s => s.Visibility = StudioVisibility.Visible)
+                .With(s => s.Images = new List<MediaCover.MediaCover> { new(MediaCoverTypes.Poster, RemoteUrl) })
                 .Build();
         }
     }

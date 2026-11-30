@@ -241,6 +241,16 @@ namespace NzbDrone.Core.Movies
 
             movie.ApplyChanges(newMovie);
 
+            // Global defaults only ever turn covers off: an explicit false from the caller always wins.
+            var defaultDownloadCovers = movie.MovieMetadata.Value.ItemType switch
+            {
+                ItemType.Scene => _configService.DefaultDownloadSceneCovers,
+                ItemType.Jav => _configService.DefaultDownloadJavCovers,
+                _ => _configService.DefaultDownloadMovieCovers
+            };
+
+            movie.DownloadCovers = movie.DownloadCovers && defaultDownloadCovers;
+
             return movie;
         }
 

@@ -1,12 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using FluentValidation;
 using FluentValidation.Results;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using NzbDrone.Common.Extensions;
 using NzbDrone.Core.DecisionEngine.Specifications;
+using NzbDrone.Core.MediaCover;
 using NzbDrone.Core.Messaging.Commands;
 using NzbDrone.Core.Movies.Studios;
 using Whisparr.Http;
@@ -19,10 +21,12 @@ namespace Whisparr.Api.V5.Studios
     {
         private readonly IStudioService _studioService;
         private readonly StudioEditorValidator _studioEditorValidator;
+        private readonly IMapCoversToLocal _coverMapper;
 
-        public StudioEditorController(IStudioService studioService, IManageCommandQueue commandQueueManager, IUpgradableSpecification upgradableSpecification, StudioEditorValidator studioEditorValidator)
+        public StudioEditorController(IStudioService studioService, IManageCommandQueue commandQueueManager, IUpgradableSpecification upgradableSpecification, StudioEditorValidator studioEditorValidator, IMapCoversToLocal coverMapper)
         {
             _studioService = studioService;
+            _coverMapper = coverMapper;
             _studioEditorValidator = studioEditorValidator;
         }
 
@@ -44,6 +48,9 @@ namespace Whisparr.Api.V5.Studios
 
             var studiosToUpdate = _studioService.GetStudios(resource.StudioIds);
 
+            // Snapshot before the loop below mutates the models in place.
+            var keptArtworkBefore = studiosToUpdate.ToDictionary(s => s.Id, s => s.KeepsArtwork);
+
             // A bulk date has three states the wire can't express with a plain DateTime?:
             // absent leaves each studio's own date alone, empty clears it, and anything
             // else has to parse here rather than silently clearing every selected studio.
@@ -59,46 +66,54 @@ namespace Whisparr.Api.V5.Studios
                 afterDate = parsedAfterDate;
             }
 
-            foreach (var studios in studiosToUpdate)
+            foreach (var studio in studiosToUpdate)
             {
                 if (resource.Monitored.HasValue)
                 {
-                    studios.Monitored = resource.Monitored.Value;
+                    studio.Monitored = resource.Monitored.Value;
                 }
 
                 if (resource.MoviesMonitored.HasValue)
                 {
-                    studios.MoviesMonitored = resource.MoviesMonitored.Value;
+                    studio.MoviesMonitored = resource.MoviesMonitored.Value;
                 }
 
                 if (resource.JavMonitored.HasValue)
                 {
-                    studios.JavMonitored = resource.JavMonitored.Value;
+                    studio.JavMonitored = resource.JavMonitored.Value;
+                }
+
+                // After the monitored flags, so hiding can unmonitor and monitoring can unhide
+                studio.ApplyVisibility(resource.Visibility ?? studio.Visibility);
+
+                if (resource.DownloadCovers.HasValue)
+                {
+                    studio.DownloadCovers = resource.DownloadCovers.Value;
                 }
 
                 if (resource.WhisparrMonitorNewItems.HasValue)
                 {
-                    studios.WhisparrMonitorNewItems = resource.WhisparrMonitorNewItems.Value;
+                    studio.WhisparrMonitorNewItems = resource.WhisparrMonitorNewItems.Value;
                 }
 
                 if (resource.QualityProfileId.HasValue)
                 {
-                    studios.QualityProfileId = resource.QualityProfileId.Value;
+                    studio.QualityProfileId = resource.QualityProfileId.Value;
                 }
 
                 if (resource.RootFolderPath.IsNotNullOrWhiteSpace())
                 {
-                    studios.RootFolderPath = resource.RootFolderPath;
+                    studio.RootFolderPath = resource.RootFolderPath;
                 }
 
                 if (resource.SearchOnAdd.HasValue)
                 {
-                    studios.SearchOnAdd = resource.SearchOnAdd.Value;
+                    studio.SearchOnAdd = resource.SearchOnAdd.Value;
                 }
 
                 if (resource.AfterDate != null)
                 {
-                    studios.AfterDate = afterDate;
+                    studio.AfterDate = afterDate;
                 }
 
                 if (resource.Tags != null)
@@ -109,18 +124,18 @@ namespace Whisparr.Api.V5.Studios
                     switch (applyTags)
                     {
                         case ApplyTags.Add:
-                            newTags.ForEach(t => studios.Tags.Add(t));
+                            newTags.ForEach(t => studio.Tags.Add(t));
                             break;
                         case ApplyTags.Remove:
-                            newTags.ForEach(t => studios.Tags.Remove(t));
+                            newTags.ForEach(t => studio.Tags.Remove(t));
                             break;
                         case ApplyTags.Replace:
-                            studios.Tags = new HashSet<int>(newTags);
+                            studio.Tags = new HashSet<int>(newTags);
                             break;
                     }
                 }
 
-                var validationResult = _studioEditorValidator.Validate(studios);
+                var validationResult = _studioEditorValidator.Validate(studio);
 
                 if (!validationResult.IsValid)
                 {
@@ -128,7 +143,13 @@ namespace Whisparr.Api.V5.Studios
                 }
             }
 
-            return Accepted(_studioService.Update(studiosToUpdate).ToResource());
+            // Purges only studios whose artwork setting actually changed; re-downloads happen
+            // through the regular update path.
+            var updatedStudios = _studioService.Update(studiosToUpdate);
+
+            _coverMapper.ConvergeStudioCovers(keptArtworkBefore, updatedStudios);
+
+            return Accepted(updatedStudios.ToResource());
         }
     }
 }
