@@ -1,34 +1,29 @@
-name: Read the two verified 375px screenshots
+name: Restore dialog at 375px
 on:
   push:
     branches: [review-174-sfw-captures]
-    paths: ['.github/workflows/review-174-restore.yml']
+    paths: ['review/restore-375/capture.sh', 'review/restore-375/dialog.cjs']
 
 permissions:
-  actions: read
+  contents: read
 
 jobs:
-  read-screenshots:
+  screenshots:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 15
     steps:
-      - name: Read the two SFW images from the existing capture
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: volta-cli/action@v5
+      - name: Build the reviewed frontend
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16509736291/zip" > "$RUNNER_TEMP/restore.zip"
-          echo "d9d4e88849d37d9e2ad618e0d283430f4b26dd7197f0fc24d76afbd2b4ad9bdd  $RUNNER_TEMP/restore.zip" | sha256sum --check
-          python3 - <<'PY'
-          import base64
-          import os
-          import struct
-          import zipfile
-          with zipfile.ZipFile(os.path.join(os.environ["RUNNER_TEMP"], "restore.zip")) as capture:
-              for variant in ["before", "after"]:
-                  data = capture.read(variant + "-375.png")
-                  assert data[:8] == bytes.fromhex("89504e470d0a1a0a")
-                  assert struct.unpack(">II", data[16:24]) == (375, 812)
-                  encoded = base64.b64encode(data).decode("ascii")
-                  for i in range(0, len(encoded), 1536):
-                      print(f"RESTORE375/{variant}/{i}/{encoded[i:i+1536]}")
-          PY
+          yarn install --frozen-lockfile
+          yarn build
+      - name: Capture the v5 restore dialog before and after the fix
+        run: bash review/restore-375/capture.sh "$RUNNER_TEMP/restore-375" _output/UI
+      - uses: actions/upload-artifact@v7
+        with:
+          name: restore-dialog-375-sfw
+          path: ${{ runner.temp }}/restore-375/*.png
+          if-no-files-found: error
