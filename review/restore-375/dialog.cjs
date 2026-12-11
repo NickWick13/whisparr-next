@@ -24,7 +24,7 @@ async function run(binary, stage, variant) {
   const data = path.join(stage, 'data-' + variant);
   fs.mkdirSync(data);
   const key = randomBytes(16).toString('hex');
-  fs.writeFileSync(path.join(data, 'config.xml'), [
+  fs.writeFileSync(path.join(data, 'config5.xml'), [
     '<Config>', '<BindAddress>127.0.0.1</BindAddress>', '<Port>' + port + '</Port>',
     '<LaunchBrowser>False</LaunchBrowser>', '<AuthenticationMethod>External</AuthenticationMethod>',
     '<ApiKey>' + key + '</ApiKey>', '</Config>'
