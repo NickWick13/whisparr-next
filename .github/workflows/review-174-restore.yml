@@ -1,0 +1,28 @@
+name: Restore dialog at 375px
+on:
+  push:
+    branches: [review-174-sfw-captures]
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: volta-cli/action@v5
+      - name: Build the reviewed frontend
+        run: |
+          yarn install --frozen-lockfile
+          yarn build
+      - name: Capture the v5 restore dialog before and after the fix
+        run: bash review/restore-375/capture.sh "$RUNNER_TEMP/restore-375" _output/UI
+      - uses: actions/upload-artifact@v7
+        with:
+          name: restore-dialog-375-sfw
+          path: ${{ runner.temp }}/restore-375/*.png
+          if-no-files-found: error
